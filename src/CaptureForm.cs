@@ -112,6 +112,10 @@ internal sealed class CaptureForm : Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
+        // Start the hint at the real cursor, not at (0,0), so no stale copy is left behind.
+        _mouse = PointToClient(Cursor.Position);
+        _lastDirty = Rectangle.Inflate(HintBox(), 2, 2);
+        Invalidate();
         Activate();
         Focus();
     }
@@ -358,10 +362,15 @@ internal sealed class CaptureForm : Form
     {
         Rectangle now;
         if (_sel.IsEmpty)
-            now = new Rectangle(_mouse.X - 260, _mouse.Y - 60, 520, 120);
+        {
+            now = Rectangle.Inflate(HintBox(), 2, 2); // exactly the box DrawHint paints
+        }
         else
+        {
             now = Rectangle.Inflate(_sel, HandleSize + 4, HandleSize + 4);
-        now = Rectangle.FromLTRB(now.Left, now.Top - 28, now.Right, now.Bottom); // size label above
+            // size label above (or inside) the top-left corner; it can be wider than a small area
+            now = Rectangle.FromLTRB(now.Left, now.Top - 32, Math.Max(now.Right, _sel.Left + 160), now.Bottom);
+        }
 
         var dirty = _lastDirty.IsEmpty ? now : Rectangle.Union(_lastDirty, now);
         _lastDirty = now;
@@ -443,14 +452,20 @@ internal sealed class CaptureForm : Form
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
 
+    private const string Hint = "Drag to select an area  ·  Esc to cancel";
+
+    private Rectangle HintBox()
+    {
+        var size = TextRenderer.MeasureText(Hint, _hintFont);
+        return new Rectangle(_mouse.X + 18, _mouse.Y + 22, size.Width + 16, size.Height + 8);
+    }
+
     private void DrawHint(Graphics g)
     {
-        const string hint = "Drag to select an area  ·  Esc to cancel";
-        var size = TextRenderer.MeasureText(hint, _hintFont);
-        var box = new Rectangle(_mouse.X + 18, _mouse.Y + 22, size.Width + 16, size.Height + 8);
+        var box = HintBox();
         using var bg = new SolidBrush(Color.FromArgb(210, 20, 20, 20));
         g.FillRectangle(bg, box);
-        TextRenderer.DrawText(g, hint, _hintFont, box, Color.White,
+        TextRenderer.DrawText(g, Hint, _hintFont, box, Color.White,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
 
