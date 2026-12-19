@@ -48,7 +48,7 @@ internal sealed class CaptureForm : Form
 
     private int _colorIndex;
     private float _strokeWidth = 4f;
-    private bool _zoomOn = true;
+    private bool _zoomOn; // off until the user turns it on (Zoom button or Z)
     private int _loupeScale = 8;
     private bool _overBar;
 
@@ -770,6 +770,11 @@ internal sealed class CaptureForm : Form
     {
         _colorIndex = index % Palette.Length;
         UpdateColorButton();
+    }
+
+    internal void SetZoomForTest(bool on)
+    {
+        if (_zoomOn != on) ToggleZoom();
     }
 
     internal void HoverForTest(Point p) => OnMouseMove(new MouseEventArgs(MouseButtons.None, 0, p.X, p.Y, 0));

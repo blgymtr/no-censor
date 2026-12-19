@@ -33,6 +33,7 @@ internal static class Demo
             .Select(a => new Point(405 + (int)(Math.Cos(a) * 92), 182 + (int)(Math.Sin(a) * 24)))
             .ToArray();
         form.SimStroke(Tool.Pen, ring);                                         // circle the title
+        form.SetZoomForTest(true);                                              // off by default
         form.HoverForTest(new Point(509, 395));                                 // magnifier on the underline
 
         using (var ui = new Bitmap(bounds.Width, bounds.Height))

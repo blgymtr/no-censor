@@ -23,7 +23,7 @@ Result copied to the clipboard:
   - **Underline** – always a straight horizontal line
   - **Pen** – freehand
   - six colours (C) and any thickness (mouse wheel)
-- **Zoom**: a magnifier next to the cursor with pixel coordinates and colour; Ctrl+wheel changes the zoom level, Z turns it off.
+- **Zoom**: a magnifier next to the cursor with pixel coordinates and colour; off by default: click **Zoom** (or press Z) to turn it on; Ctrl+wheel changes the zoom level.
 - Right-click a cover or a line to remove it; undo / redo.
 - **Copy** to the clipboard (Enter / Ctrl+C) or **Save** as PNG / JPG (Ctrl+S).
 - Lives in the tray and **starts with Windows** (on by default after the first run; untick "Start with Windows" in the tray menu to stop it). No network, no telemetry.
@@ -95,7 +95,7 @@ Paylaşmadan önce ekran görüntüsünde bir şeyleri gizlemek için yapılmı�
   - **Underline** – her zaman düz yatay alt çizgi
   - **Pen** – serbest kalem
   - altı renk (C) ve istediğin kalınlık (fare tekerleği)
-- **Zoom**: imlecin yanında piksel koordinatı ve rengi gösteren büyüteç; Ctrl+tekerlek yakınlığı değiştirir, Z kapatır.
+- **Zoom**: imlecin yanında piksel koordinatı ve rengi gösteren büyüteç; varsayılan kapalı: **Zoom**'a tıklayınca (ya da Z) açılır; Ctrl+tekerlek yakınlığı değiştirir.
 - Kapatmaya ya da çizgiye sağ tıklayınca silinir; geri al / yinele var.
 - **Copy** ile panoya (Enter / Ctrl+C) ya da **Save** ile PNG / JPG olarak kaydet (Ctrl+S).
 - Sistem tepsisinde durur ve **Windows ile birlikte başlar** (ilk çalıştırmada kendiliğinden açılır; istemezsen tepsi menüsünde "Start with Windows" işaretini kaldır). İnternete bağlanmaz, telemetri yok.
