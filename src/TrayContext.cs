@@ -10,6 +10,8 @@ internal sealed class TrayContext : ApplicationContext
     private const int HotkeyCtrlShiftX = 2;
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunValue = "no-censor";
+    private const string SettingsKey = @"Software\no-censor";
+    private const string StartupConfiguredValue = "StartupConfigured";
 
     private readonly NotifyIcon _tray;
     private readonly HotkeyWindow _hotkeys;
@@ -18,9 +20,10 @@ internal sealed class TrayContext : ApplicationContext
     private readonly ToolStripMenuItem _startupItem;
     private CaptureForm? _open;
 
-    public TrayContext(EventWaitHandle signal, bool captureNow)
+    public TrayContext(EventWaitHandle signal, bool captureNow, bool startedWithWindows)
     {
         _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
+        EnsureStartupDefault();
 
         var menu = new ContextMenuStrip();
         menu.Items.Add("Capture area", null, (_, _) => StartCapture());
@@ -63,7 +66,7 @@ internal sealed class TrayContext : ApplicationContext
                 "PrintScreen is taken by another app (often Windows' own Snipping Tool setting). " + alt,
                 ToolTipIcon.Info);
         }
-        else
+        else if (!startedWithWindows)
         {
             _tray.ShowBalloonTip(2500, "no-censor", "Running. Press PrintScreen to capture.", ToolTipIcon.None);
         }
@@ -102,13 +105,45 @@ internal sealed class TrayContext : ApplicationContext
         return key?.GetValue(RunValue) is string;
     }
 
-    private void ToggleStartup()
+    /// <summary>
+    /// Start with Windows is on by default: the first run turns it on. After that the user's
+    /// choice in the tray menu is kept, and the entry follows the exe if it was moved.
+    /// </summary>
+    private static void EnsureStartupDefault()
+    {
+        try
+        {
+            using var settings = Registry.CurrentUser.CreateSubKey(SettingsKey);
+            if (settings.GetValue(StartupConfiguredValue) is null)
+            {
+                SetStartup(true);
+                settings.SetValue(StartupConfiguredValue, 1, RegistryValueKind.DWord);
+            }
+            else if (IsStartupEnabled())
+            {
+                SetStartup(true); // refresh the path
+            }
+        }
+        catch (Exception)
+        {
+            // No registry access: the app still works, it just will not start with Windows.
+        }
+    }
+
+    private static void SetStartup(bool on)
     {
         using var key = Registry.CurrentUser.CreateSubKey(RunKey);
-        if (IsStartupEnabled())
-            key.DeleteValue(RunValue, false);
+        if (on)
+            key.SetValue(RunValue, "\"" + Application.ExecutablePath + "\" --startup");
         else
-            key.SetValue(RunValue, "\"" + Application.ExecutablePath + "\"");
+            key.DeleteValue(RunValue, false);
+    }
+
+    private void ToggleStartup()
+    {
+        SetStartup(!IsStartupEnabled());
+        using (var settings = Registry.CurrentUser.CreateSubKey(SettingsKey))
+            settings.SetValue(StartupConfiguredValue, 1, RegistryValueKind.DWord);
         _startupItem.Checked = IsStartupEnabled();
     }
 

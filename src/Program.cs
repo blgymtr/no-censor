@@ -19,14 +19,16 @@ internal static class Program
 
         if (!firstInstance)
         {
-            // Already running in the tray: ask that instance to start a capture.
-            signal.Set();
+            // Already running in the tray: ask that instance to start a capture
+            // (not when this is just the Windows login start).
+            if (!args.Any(x => x.Equals("--startup", StringComparison.OrdinalIgnoreCase))) signal.Set();
             return 0;
         }
 
         ApplicationConfiguration.Initialize();
         bool captureNow = args.Any(a => a.Equals("--capture", StringComparison.OrdinalIgnoreCase));
-        Application.Run(new TrayContext(signal, captureNow));
+        bool startedWithWindows = args.Any(a => a.Equals("--startup", StringComparison.OrdinalIgnoreCase));
+        Application.Run(new TrayContext(signal, captureNow, startedWithWindows));
         GC.KeepAlive(mutex);
         return 0;
     }

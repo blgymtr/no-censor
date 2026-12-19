@@ -26,7 +26,7 @@ Result copied to the clipboard:
 - **Zoom**: a magnifier next to the cursor with pixel coordinates and colour; Ctrl+wheel changes the zoom level, Z turns it off.
 - Right-click a cover or a line to remove it; undo / redo.
 - **Copy** to the clipboard (Enter / Ctrl+C) or **Save** as PNG / JPG (Ctrl+S).
-- Lives in the tray, optional "Start with Windows". No network, no settings files, no telemetry.
+- Lives in the tray and **starts with Windows** (on by default after the first run; untick "Start with Windows" in the tray menu to stop it). No network, no telemetry.
 
 ## Shortcuts
 
@@ -98,7 +98,7 @@ Paylaşmadan önce ekran görüntüsünde bir şeyleri gizlemek için yapılmı�
 - **Zoom**: imlecin yanında piksel koordinatı ve rengi gösteren büyüteç; Ctrl+tekerlek yakınlığı değiştirir, Z kapatır.
 - Kapatmaya ya da çizgiye sağ tıklayınca silinir; geri al / yinele var.
 - **Copy** ile panoya (Enter / Ctrl+C) ya da **Save** ile PNG / JPG olarak kaydet (Ctrl+S).
-- Sistem tepsisinde durur, isteğe bağlı "Windows ile başlat". İnternete bağlanmaz, ayar dosyası ve telemetri yok.
+- Sistem tepsisinde durur ve **Windows ile birlikte başlar** (ilk çalıştırmada kendiliğinden açılır; istemezsen tepsi menüsünde "Start with Windows" işaretini kaldır). İnternete bağlanmaz, telemetri yok.
 
 ### Kısayollar
 

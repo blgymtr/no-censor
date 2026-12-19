@@ -11,7 +11,7 @@
     <AssemblyName>no-censor</AssemblyName>
     <RootNamespace>NoCensor</RootNamespace>
     <Product>no-censor</Product>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <ApplicationIcon>app.ico</ApplicationIcon>
   </PropertyGroup>
 </Project>
