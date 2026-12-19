@@ -25,6 +25,15 @@ internal static class Demo
         form.SimDrag(Tool.Redact, new Point(470, 318), new Point(820, 346)); // account number
         form.SimDrag(Tool.Blur, new Point(330, 400), new Point(950, 470));   // message text
         form.SimDrag(Tool.Pixelate, new Point(800, 180), new Point(950, 240)); // avatar
+        form.SimDrag(Tool.Underline, new Point(470, 394), new Point(548, 399)); // amount (snaps flat)
+        form.SimDrag(Tool.Arrow, new Point(700, 384), new Point(560, 381));     // points at amount
+        form.SetColorForTest(2);                                                // green pen
+        var ring = Enumerable.Range(0, 41)
+            .Select(i => i * Math.PI * 2 / 40)
+            .Select(a => new Point(405 + (int)(Math.Cos(a) * 92), 182 + (int)(Math.Sin(a) * 24)))
+            .ToArray();
+        form.SimStroke(Tool.Pen, ring);                                         // circle the title
+        form.HoverForTest(new Point(509, 395));                                 // magnifier on the underline
 
         using (var ui = new Bitmap(bounds.Width, bounds.Height))
         {
@@ -37,10 +46,14 @@ internal static class Demo
         if (result == null) return 1;
         result.Save(Path.Combine(outDir, "result.png"), ImageFormat.Png);
 
-        bool ok = result.Width == 680 && result.Height == 410 && form.MarkCount == 4
-                  && result.GetPixel(470 - 300 + 5, 268 - 150 + 5).ToArgb() == Color.Black.ToArgb();
+        var underline = result.GetPixel(509 - 300, 394 - 150);
+        var pen = result.GetPixel(405 + 92 - 300, 182 - 150);
+        bool ok = result.Width == 680 && result.Height == 410 && form.MarkCount == 7
+                  && result.GetPixel(470 - 300 + 5, 268 - 150 + 5).ToArgb() == Color.Black.ToArgb()
+                  && underline.R > 200 && underline.G < 90
+                  && pen.G > 150 && pen.R < 100;
         File.WriteAllText(Path.Combine(outDir, "check.txt"),
-            (ok ? "OK" : "FAIL") + $" size={result.Width}x{result.Height} marks={form.MarkCount}");
+            (ok ? "OK" : "FAIL") + $" size={result.Width}x{result.Height} marks={form.MarkCount} underline={underline} pen={pen}");
         return ok ? 0 : 2;
     }
 

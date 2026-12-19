@@ -3,18 +3,37 @@ using System.Drawing.Imaging;
 
 namespace NoCensor;
 
-internal enum Tool { Area, Redact, Blur, Pixelate }
-
-internal sealed record Mark(Tool Kind, Rectangle Rect);
+internal enum Tool { Area, Redact, Blur, Pixelate, Arrow, Underline, Pen }
 
 /// <summary>
-/// Full-screen overlay over a frozen screenshot. Pick an area, then cover any number of
-/// parts of it with black bars, blur or pixelation, and copy or save the result.
+/// One edit on the screenshot. Cover tools (Redact, Blur, Pixelate) use <see cref="Rect"/>;
+/// stroke tools (Arrow, Underline, Pen) use <see cref="Points"/>, <see cref="Color"/> and <see cref="Width"/>.
+/// </summary>
+internal sealed record Mark(Tool Kind, Rectangle Rect, Point[]? Points = null, Color Color = default, float Width = 0)
+{
+    public static bool IsStroke(Tool t) => t is Tool.Arrow or Tool.Underline or Tool.Pen;
+}
+
+/// <summary>
+/// Full-screen overlay over a frozen screenshot. Pick an area, cover any number of parts of it
+/// with black bars, blur or pixelation, draw arrows, underlines or freehand, then copy or save.
 /// </summary>
 internal sealed class CaptureForm : Form
 {
     private const int HandleSize = 8;
     private const int MinSize = 3;
+    private const int LoupeCells = 15; // odd, so there is a centre pixel
+    private const int LoupeLabelHeight = 22;
+
+    private static readonly Color[] Palette =
+    {
+        Color.FromArgb(235, 45, 45),   // red
+        Color.FromArgb(255, 200, 0),   // yellow
+        Color.FromArgb(40, 190, 80),   // green
+        Color.FromArgb(30, 130, 255),  // blue
+        Color.White,
+        Color.Black
+    };
 
     private readonly Bitmap _shot;
     private readonly Bitmap _dim;
@@ -27,21 +46,33 @@ internal sealed class CaptureForm : Form
     private readonly Stack<List<Mark>> _undo = new();
     private readonly Stack<List<Mark>> _redo = new();
 
+    private int _colorIndex;
+    private float _strokeWidth = 4f;
+    private bool _zoomOn = true;
+    private int _loupeScale = 8;
+    private bool _overBar;
+
     private enum DragMode { None, NewSelection, MoveSelection, ResizeSelection, NewMark }
     private DragMode _drag = DragMode.None;
     private Point _dragStart;
     private Rectangle _dragStartSel;
     private int _dragHandle = -1;
-    private Rectangle _preview = Rectangle.Empty;
+    private Mark? _preview;
+    private List<Point> _penPoints = new();
     private Point _mouse;
-    private Rectangle _lastDirty = Rectangle.Empty;
+
+    // What was last painted for the cursor (hint + loupe) and for the selection; used to repaint only that.
+    private Rectangle _lastCursorDirty = Rectangle.Empty;
+    private Rectangle _lastSelDirty = Rectangle.Empty;
 
     private readonly ToolStrip _bar;
     private readonly Dictionary<Tool, ToolStripButton> _toolButtons = new();
-    private readonly ToolStripButton _undoBtn, _redoBtn;
+    private readonly ToolStripButton _undoBtn, _redoBtn, _colorBtn, _zoomBtn;
 
     private readonly Font _labelFont = new("Segoe UI", 9f, FontStyle.Bold);
     private readonly Font _hintFont = new("Segoe UI", 11f);
+
+    private Color CurrentColor => Palette[_colorIndex];
 
     public CaptureForm(Bitmap shot, Rectangle virtualScreen)
     {
@@ -75,11 +106,23 @@ internal sealed class CaptureForm : Form
             TabStop = false,
             ShowItemToolTips = true
         };
+        _bar.MouseEnter += (_, _) => { _overBar = true; RepaintAround(false); };
+        _bar.MouseLeave += (_, _) => { _overBar = false; };
 
         AddTool(Tool.Area, "Area", "Move / resize the area (A)");
+        _bar.Items.Add(new ToolStripSeparator());
         AddTool(Tool.Redact, "■ Redact", "Black bar (R)");
         AddTool(Tool.Blur, "Blur", "Blur (B)");
         AddTool(Tool.Pixelate, "Pixelate", "Pixelate (P)");
+        _bar.Items.Add(new ToolStripSeparator());
+        AddTool(Tool.Arrow, "Arrow", "Arrow (X)");
+        AddTool(Tool.Underline, "Underline", "Straight underline (U)");
+        AddTool(Tool.Pen, "Pen", "Freehand pen (D)");
+        _colorBtn = AddAction("", "Colour (C) · mouse wheel: thickness", NextColor);
+        _colorBtn.DisplayStyle = ToolStripItemDisplayStyle.Image;
+        _colorBtn.ImageScaling = ToolStripItemImageScaling.None;
+        _bar.Items.Add(new ToolStripSeparator());
+        _zoomBtn = AddAction("Zoom", "Magnifier next to the cursor (Z) · Ctrl+wheel: zoom level", ToggleZoom);
         _bar.Items.Add(new ToolStripSeparator());
         _undoBtn = AddAction("↶", "Undo (Ctrl+Z)", Undo);
         _redoBtn = AddAction("↷", "Redo (Ctrl+Y)", Redo);
@@ -91,11 +134,13 @@ internal sealed class CaptureForm : Form
 
         SetTool(Tool.Area);
         UpdateUndoButtons();
+        UpdateColorButton();
+        _zoomBtn.Checked = _zoomOn;
     }
 
     private void AddTool(Tool tool, string text, string tip)
     {
-        var b = new ToolStripButton(text) { ToolTipText = tip, CheckOnClick = false };
+        var b = new ToolStripButton(text) { ToolTipText = tip };
         b.Click += (_, _) => SetTool(tool);
         _toolButtons[tool] = b;
         _bar.Items.Add(b);
@@ -112,15 +157,14 @@ internal sealed class CaptureForm : Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        // Start the hint at the real cursor, not at (0,0), so no stale copy is left behind.
+        // Start the cursor overlay at the real cursor, not at (0,0), so no stale copy is left behind.
         _mouse = PointToClient(Cursor.Position);
-        _lastDirty = Rectangle.Inflate(HintBox(), 2, 2);
-        Invalidate();
+        InvalidateAll();
         Activate();
         Focus();
     }
 
-    // ───────────────────────────── tools & history ─────────────────────────────
+    // ───────────────────────────── tools, colour, zoom, history ─────────────────────────────
 
     private void SetTool(Tool tool)
     {
@@ -130,6 +174,40 @@ internal sealed class CaptureForm : Form
         if (tool == Tool.Blur) _ = _blurred.Value;
         if (tool == Tool.Pixelate) _ = _pixelated.Value;
         UpdateCursor(_mouse);
+        RepaintAround(false);
+    }
+
+    private void NextColor()
+    {
+        _colorIndex = (_colorIndex + 1) % Palette.Length;
+        UpdateColorButton();
+        if (!Mark.IsStroke(_tool)) SetTool(Tool.Pen);
+    }
+
+    private void UpdateColorButton()
+    {
+        var bmp = new Bitmap(20, 20);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float d = Math.Clamp(_strokeWidth + 4, 6, 18);
+            var r = new RectangleF(10 - d / 2, 10 - d / 2, d, d);
+            using var fill = new SolidBrush(CurrentColor);
+            g.FillEllipse(fill, r);
+            using var edge = new Pen(Color.FromArgb(90, 90, 90), 1);
+            g.DrawEllipse(edge, r);
+        }
+        var old = _colorBtn.Image;
+        _colorBtn.Image = bmp;
+        old?.Dispose();
+        _colorBtn.ToolTipText = $"Colour (C) · thickness {_strokeWidth:0} px (mouse wheel)";
+    }
+
+    private void ToggleZoom()
+    {
+        _zoomOn = !_zoomOn;
+        _zoomBtn.Checked = _zoomOn;
+        RepaintAround(false);
     }
 
     private void PushHistory()
@@ -145,7 +223,7 @@ internal sealed class CaptureForm : Form
         _redo.Push(_marks);
         _marks = _undo.Pop();
         UpdateUndoButtons();
-        Invalidate();
+        InvalidateAll();
     }
 
     private void Redo()
@@ -154,7 +232,7 @@ internal sealed class CaptureForm : Form
         _undo.Push(_marks);
         _marks = _redo.Pop();
         UpdateUndoButtons();
-        Invalidate();
+        InvalidateAll();
     }
 
     private void UpdateUndoButtons()
@@ -194,7 +272,8 @@ internal sealed class CaptureForm : Form
         else
         {
             _drag = DragMode.NewMark;
-            _preview = Rectangle.Empty;
+            _preview = null;
+            _penPoints = new List<Point> { e.Location };
         }
 
         if (_drag != DragMode.NewMark) _bar.Visible = false;
@@ -225,14 +304,48 @@ internal sealed class CaptureForm : Form
                 _sel = Clamp(ResizeRect(_dragStartSel, _dragHandle, e.X - _dragStart.X, e.Y - _dragStart.Y));
                 break;
             case DragMode.NewMark:
-                _preview = Rectangle.Intersect(Normalize(_dragStart, e.Location), _sel);
+                _preview = BuildMark(e.Location);
                 break;
             default:
                 UpdateCursor(e.Location);
-                if (_sel.IsEmpty) RepaintAround(); // crosshair hint follows the mouse
+                RepaintAround(false); // hint / magnifier follow the mouse
                 return;
         }
         RepaintAround();
+    }
+
+    /// <summary>The mark the current drag would make if the button were released at <paramref name="p"/>.</summary>
+    private Mark? BuildMark(Point p)
+    {
+        switch (_tool)
+        {
+            case Tool.Redact:
+            case Tool.Blur:
+            case Tool.Pixelate:
+                var r = Rectangle.Intersect(Normalize(_dragStart, p), _sel);
+                return r.IsEmpty ? null : new Mark(_tool, r);
+            case Tool.Arrow:
+                return new Mark(Tool.Arrow, Rectangle.Empty, new[] { _dragStart, p }, CurrentColor, _strokeWidth);
+            case Tool.Underline:
+                return new Mark(Tool.Underline, Rectangle.Empty,
+                    new[] { _dragStart, new Point(p.X, _dragStart.Y) }, CurrentColor, _strokeWidth);
+            case Tool.Pen:
+                var last = _penPoints[^1];
+                if (Math.Abs(p.X - last.X) + Math.Abs(p.Y - last.Y) >= 2) _penPoints.Add(p);
+                return new Mark(Tool.Pen, Rectangle.Empty, _penPoints.ToArray(), CurrentColor, _strokeWidth);
+            default:
+                return null;
+        }
+    }
+
+    private static bool IsUsable(Mark? m)
+    {
+        if (m == null) return false;
+        if (!Mark.IsStroke(m.Kind)) return m.Rect.Width >= MinSize && m.Rect.Height >= MinSize;
+        var pts = m.Points!;
+        if (pts.Length < 2) return false;
+        var a = pts[0];
+        return pts.Any(p => Math.Abs(p.X - a.X) + Math.Abs(p.Y - a.Y) >= 4);
     }
 
     protected override void OnMouseUp(MouseEventArgs e)
@@ -240,18 +353,20 @@ internal sealed class CaptureForm : Form
         base.OnMouseUp(e);
         if (e.Button != MouseButtons.Left || _drag == DragMode.None) return;
         Capture = false;
+        _mouse = e.Location;
 
         var mode = _drag;
         _drag = DragMode.None;
 
         if (mode == DragMode.NewMark)
         {
-            if (_preview.Width >= MinSize && _preview.Height >= MinSize)
+            var mark = BuildMark(e.Location);
+            if (IsUsable(mark))
             {
                 PushHistory();
-                _marks.Add(new Mark(_tool, _preview));
+                _marks.Add(mark!);
             }
-            _preview = Rectangle.Empty;
+            _preview = null;
         }
         else if (_sel.Width < MinSize || _sel.Height < MinSize)
         {
@@ -264,20 +379,58 @@ internal sealed class CaptureForm : Form
         }
 
         PlaceToolbar();
-        Invalidate();
+        InvalidateAll();
         UpdateCursor(e.Location);
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        int step = Math.Sign(e.Delta);
+        if (step == 0) return;
+
+        if ((ModifierKeys & Keys.Control) != 0)
+        {
+            _loupeScale = Math.Clamp(_loupeScale + step * 2, 4, 16);
+            RepaintAround(false);
+        }
+        else
+        {
+            _strokeWidth = Math.Clamp(_strokeWidth + step, 1, 20);
+            UpdateColorButton();
+            if (_preview != null) { _preview = BuildMark(_mouse); RepaintAround(); }
+        }
     }
 
     private void RemoveMarkAt(Point p)
     {
         for (int i = _marks.Count - 1; i >= 0; i--)
         {
-            if (!_marks[i].Rect.Contains(p)) continue;
+            if (!HitMark(_marks[i], p)) continue;
             PushHistory();
             _marks.RemoveAt(i);
-            Invalidate();
+            InvalidateAll();
             return;
         }
+    }
+
+    private static bool HitMark(Mark m, Point p)
+    {
+        if (!Mark.IsStroke(m.Kind)) return m.Rect.Contains(p);
+        float tolerance = Math.Max(6, m.Width / 2 + 4);
+        var pts = m.Points!;
+        for (int i = 1; i < pts.Length; i++)
+            if (DistanceToSegment(p, pts[i - 1], pts[i]) <= tolerance) return true;
+        return false;
+    }
+
+    private static float DistanceToSegment(Point p, Point a, Point b)
+    {
+        float dx = b.X - a.X, dy = b.Y - a.Y;
+        float len2 = dx * dx + dy * dy;
+        float t = len2 == 0 ? 0 : Math.Clamp(((p.X - a.X) * dx + (p.Y - a.Y) * dy) / len2, 0, 1);
+        float cx = a.X + t * dx - p.X, cy = a.Y + t * dy - p.Y;
+        return MathF.Sqrt(cx * cx + cy * cy);
     }
 
     private void UpdateCursor(Point p)
@@ -303,7 +456,7 @@ internal sealed class CaptureForm : Form
     private Rectangle Clamp(Rectangle r) => Rectangle.Intersect(r, ClientRectangle);
 
     /// <summary>Handles: 0 TL, 1 T, 2 TR, 3 R, 4 BR, 5 B, 6 BL, 7 L.</summary>
-    private Point[] HandlePoints(Rectangle r)
+    private static Point[] HandlePoints(Rectangle r)
     {
         int cx = r.X + r.Width / 2, cy = r.Y + r.Height / 2;
         return new[]
@@ -335,6 +488,10 @@ internal sealed class CaptureForm : Form
         return Normalize(new Point(l, t), new Point(rt, b));
     }
 
+    /// <summary>The monitor under a client point, in client coordinates.</summary>
+    private Rectangle MonitorAt(Point clientPoint) =>
+        RectangleToClient(Screen.FromPoint(PointToScreen(clientPoint)).Bounds);
+
     private void PlaceToolbar()
     {
         if (_sel.IsEmpty)
@@ -344,8 +501,7 @@ internal sealed class CaptureForm : Form
         }
 
         var size = _bar.PreferredSize;
-        var screen = Screen.FromPoint(PointToScreen(new Point(_sel.Right, _sel.Bottom))).Bounds;
-        var area = RectangleToClient(screen);
+        var area = MonitorAt(new Point(_sel.Right, _sel.Bottom));
 
         int x = Math.Clamp(_sel.Right - size.Width, area.Left + 4, Math.Max(area.Left + 4, area.Right - size.Width - 4));
         int y = _sel.Bottom + 8;
@@ -357,24 +513,76 @@ internal sealed class CaptureForm : Form
 
     // ───────────────────────────── painting ─────────────────────────────
 
-    /// <summary>Repaints only what changed since the last frame (full-screen repaints are slow on 4K).</summary>
-    private void RepaintAround()
-    {
-        Rectangle now;
-        if (_sel.IsEmpty)
-        {
-            now = Rectangle.Inflate(HintBox(), 2, 2); // exactly the box DrawHint paints
-        }
-        else
-        {
-            now = Rectangle.Inflate(_sel, HandleSize + 4, HandleSize + 4);
-            // size label above (or inside) the top-left corner; it can be wider than a small area
-            now = Rectangle.FromLTRB(now.Left, now.Top - 32, Math.Max(now.Right, _sel.Left + 160), now.Bottom);
-        }
+    private bool LoupeVisible =>
+        _zoomOn && !_overBar && ClientRectangle.Contains(_mouse) && _drag != DragMode.MoveSelection &&
+        (_sel.IsEmpty || _drag != DragMode.None || _tool != Tool.Area);
 
-        var dirty = _lastDirty.IsEmpty ? now : Rectangle.Union(_lastDirty, now);
-        _lastDirty = now;
-        Invalidate(dirty);
+    private Rectangle LoupeRect()
+    {
+        int view = LoupeCells * _loupeScale;
+        int w = Math.Max(view, 150), h = view + LoupeLabelHeight;
+        var area = MonitorAt(_mouse);
+        int x = _mouse.X + 24, y = _mouse.Y + 24;
+        if (x + w > area.Right) x = _mouse.X - 24 - w;
+        if (y + h > area.Bottom) y = _mouse.Y - 24 - h;
+        return new Rectangle(x, y, w, h);
+    }
+
+    private const string Hint = "Drag to select an area  ·  Esc to cancel";
+
+    private Rectangle HintBox()
+    {
+        var size = TextRenderer.MeasureText(Hint, _hintFont);
+        int w = size.Width + 16, h = size.Height + 8;
+        if (!LoupeVisible) return new Rectangle(_mouse.X + 18, _mouse.Y + 22, w, h);
+
+        var loupe = LoupeRect();
+        int y = loupe.Top > _mouse.Y ? loupe.Bottom + 6 : loupe.Top - h - 6;
+        return new Rectangle(loupe.Left, y, w, h);
+    }
+
+    /// <summary>Area the cursor-following parts (hint, magnifier) cover right now.</summary>
+    private Rectangle CursorOverlayRect()
+    {
+        var r = Rectangle.Empty;
+        if (_sel.IsEmpty) r = Rectangle.Inflate(HintBox(), 2, 2);
+        if (LoupeVisible) r = Union(r, Rectangle.Inflate(LoupeRect(), 2, 2));
+        return r;
+    }
+
+    /// <summary>Area the selection, its frame, handles and size label cover right now.</summary>
+    private Rectangle SelectionOverlayRect()
+    {
+        if (_sel.IsEmpty) return Rectangle.Empty;
+        var r = Rectangle.Inflate(_sel, HandleSize + 4, HandleSize + 4);
+        // size label above (or inside) the top-left corner; it can be wider than a small area
+        return Rectangle.FromLTRB(r.Left, r.Top - 32, Math.Max(r.Right, _sel.Left + 160), r.Bottom);
+    }
+
+    private static Rectangle Union(Rectangle a, Rectangle b) =>
+        a.IsEmpty ? b : b.IsEmpty ? a : Rectangle.Union(a, b);
+
+    /// <summary>Repaints only what changed since the last frame (full-screen repaints are slow on 4K).</summary>
+    private void RepaintAround(bool selectionChanged = true)
+    {
+        var cursorNow = CursorOverlayRect();
+        var dirty = Union(_lastCursorDirty, cursorNow);
+        _lastCursorDirty = cursorNow;
+
+        if (selectionChanged)
+        {
+            var selNow = SelectionOverlayRect();
+            dirty = Union(dirty, Union(_lastSelDirty, selNow));
+            _lastSelDirty = selNow;
+        }
+        if (!dirty.IsEmpty) Invalidate(dirty);
+    }
+
+    private void InvalidateAll()
+    {
+        _lastCursorDirty = CursorOverlayRect();
+        _lastSelDirty = SelectionOverlayRect();
+        Invalidate();
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -383,29 +591,32 @@ internal sealed class CaptureForm : Form
         var clip = e.ClipRectangle;
         g.DrawImage(_dim, clip, clip, GraphicsUnit.Pixel);
 
-        if (_sel.IsEmpty)
+        if (!_sel.IsEmpty)
+        {
+            var inner = Rectangle.Intersect(_sel, clip);
+            if (!inner.IsEmpty)
+            {
+                g.SetClip(_sel, CombineMode.Intersect);
+                g.DrawImage(_shot, inner, inner, GraphicsUnit.Pixel);
+                foreach (var m in _marks) DrawMark(g, m);
+                if (_preview != null) DrawMark(g, _preview);
+                g.ResetClip();
+            }
+
+            if (_preview != null && !Mark.IsStroke(_preview.Kind))
+            {
+                using var dash = new Pen(Color.White, 1) { DashStyle = DashStyle.Dash };
+                g.DrawRectangle(dash, _preview.Rect);
+            }
+
+            DrawSelectionFrame(g);
+        }
+        else
         {
             DrawHint(g);
-            return;
         }
 
-        var inner = Rectangle.Intersect(_sel, clip);
-        if (!inner.IsEmpty)
-        {
-            g.SetClip(_sel, CombineMode.Intersect);
-            g.DrawImage(_shot, inner, inner, GraphicsUnit.Pixel);
-            foreach (var m in _marks) DrawMark(g, m);
-            if (!_preview.IsEmpty) DrawMark(g, new Mark(_tool, _preview));
-            g.ResetClip();
-        }
-
-        if (!_preview.IsEmpty)
-        {
-            using var dash = new Pen(Color.White, 1) { DashStyle = DashStyle.Dash };
-            g.DrawRectangle(dash, _preview);
-        }
-
-        DrawSelectionFrame(g);
+        if (LoupeVisible) DrawLoupe(g);
     }
 
     private void DrawMark(Graphics g, Mark m)
@@ -414,14 +625,46 @@ internal sealed class CaptureForm : Form
         {
             case Tool.Redact:
                 g.FillRectangle(Brushes.Black, m.Rect);
-                break;
+                return;
             case Tool.Blur:
                 g.DrawImage(_blurred.Value, m.Rect, m.Rect, GraphicsUnit.Pixel);
-                break;
+                return;
             case Tool.Pixelate:
                 g.DrawImage(_pixelated.Value, m.Rect, m.Rect, GraphicsUnit.Pixel);
+                return;
+        }
+
+        var pts = m.Points!;
+        if (pts.Length < 2) return;
+        var oldSmoothing = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using var pen = new Pen(m.Color, m.Width)
+        {
+            StartCap = LineCap.Round,
+            EndCap = LineCap.Round,
+            LineJoin = LineJoin.Round
+        };
+
+        switch (m.Kind)
+        {
+            case Tool.Arrow:
+                // Head size scales with the line width but stays visible on thin lines.
+                float head = Math.Max(3f, 14f / m.Width);
+                using (var cap = new AdjustableArrowCap(head * 0.8f, head, true))
+                {
+                    pen.CustomEndCap = cap;
+                    g.DrawLine(pen, pts[0], pts[^1]);
+                }
+                break;
+            case Tool.Underline:
+                g.DrawLine(pen, pts[0], pts[^1]);
+                break;
+            case Tool.Pen:
+                if (pts.Length == 2) g.DrawLine(pen, pts[0], pts[1]);
+                else g.DrawLines(pen, pts);
                 break;
         }
+        g.SmoothingMode = oldSmoothing;
     }
 
     private void DrawSelectionFrame(Graphics g)
@@ -452,20 +695,66 @@ internal sealed class CaptureForm : Form
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
 
-    private const string Hint = "Drag to select an area  ·  Esc to cancel";
-
-    private Rectangle HintBox()
-    {
-        var size = TextRenderer.MeasureText(Hint, _hintFont);
-        return new Rectangle(_mouse.X + 18, _mouse.Y + 22, size.Width + 16, size.Height + 8);
-    }
-
     private void DrawHint(Graphics g)
     {
         var box = HintBox();
         using var bg = new SolidBrush(Color.FromArgb(210, 20, 20, 20));
         g.FillRectangle(bg, box);
         TextRenderer.DrawText(g, Hint, _hintFont, box, Color.White,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+    }
+
+    /// <summary>Magnifier: the pixels around the cursor, edits included, blown up with hard edges.</summary>
+    private void DrawLoupe(Graphics g)
+    {
+        var r = LoupeRect();
+        int s = _loupeScale, viewSize = LoupeCells * s, half = LoupeCells / 2;
+        var view = new Rectangle(r.X, r.Y, viewSize, viewSize);
+        var src = new Rectangle(_mouse.X - half, _mouse.Y - half, LoupeCells, LoupeCells);
+
+        using var cells = new Bitmap(LoupeCells, LoupeCells, PixelFormat.Format32bppArgb);
+        using (var cg = Graphics.FromImage(cells))
+        {
+            cg.Clear(Color.Black);
+            cg.TranslateTransform(-src.X, -src.Y);
+            var part = Rectangle.Intersect(src, new Rectangle(Point.Empty, _shot.Size));
+            if (!part.IsEmpty) cg.DrawImage(_shot, part, part, GraphicsUnit.Pixel);
+            if (!_sel.IsEmpty)
+            {
+                cg.SetClip(_sel);
+                foreach (var m in _marks) DrawMark(cg, m);
+                if (_preview != null) DrawMark(cg, _preview);
+            }
+        }
+
+        var state = g.Save();
+        g.InterpolationMode = InterpolationMode.NearestNeighbor;
+        g.PixelOffsetMode = PixelOffsetMode.Half;
+        g.DrawImage(cells, view, 0, 0, LoupeCells, LoupeCells, GraphicsUnit.Pixel);
+        g.Restore(state);
+
+        // crosshair band through the centre pixel, and a frame around it
+        var centre = new Rectangle(view.X + half * s, view.Y + half * s, s, s);
+        using (var band = new SolidBrush(Color.FromArgb(60, 0, 153, 255)))
+        {
+            g.FillRectangle(band, view.X, centre.Y, view.Width, s);
+            g.FillRectangle(band, centre.X, view.Y, s, view.Height);
+        }
+        g.DrawRectangle(Pens.White, centre.X, centre.Y, s - 1, s - 1);
+        using (var frame = new Pen(Color.FromArgb(0, 153, 255), 2))
+            g.DrawRectangle(frame, view.X + 1, view.Y + 1, viewSize - 2, viewSize - 2);
+
+        // coordinates and colour of the centre pixel
+        string text = $"{_mouse.X + Left}, {_mouse.Y + Top}";
+        if (new Rectangle(Point.Empty, _shot.Size).Contains(_mouse))
+        {
+            var c = cells.GetPixel(half, half); // what the result will show, edits included
+            text += $"   #{c.R:X2}{c.G:X2}{c.B:X2}";
+        }
+        var label = new Rectangle(r.X, view.Bottom, r.Width, LoupeLabelHeight);
+        using (var bg = new SolidBrush(Color.FromArgb(220, 20, 20, 20)))
+            g.FillRectangle(bg, label);
+        TextRenderer.DrawText(g, text, _labelFont, label, Color.White,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
 
@@ -476,6 +765,14 @@ internal sealed class CaptureForm : Form
     internal void CreateControlForTest() => CreateControl();
 
     internal Bitmap? RenderForTest() => RenderSelection();
+
+    internal void SetColorForTest(int index)
+    {
+        _colorIndex = index % Palette.Length;
+        UpdateColorButton();
+    }
+
+    internal void HoverForTest(Point p) => OnMouseMove(new MouseEventArgs(MouseButtons.None, 0, p.X, p.Y, 0));
 
     /// <summary>The form is never shown in --demo, so its toolbar is drawn on top by hand.</summary>
     internal void DrawToolbarForTest(Bitmap target)
@@ -490,14 +787,17 @@ internal sealed class CaptureForm : Form
     }
 
     /// <summary>Runs one left-button drag through the real mouse handlers.</summary>
-    internal void SimDrag(Tool tool, Point from, Point to)
+    internal void SimDrag(Tool tool, Point from, Point to) =>
+        SimStroke(tool, new[] { from, new Point((from.X + to.X) / 2, (from.Y + to.Y) / 2), to });
+
+    /// <summary>Presses at the first point, moves through the rest, releases at the last.</summary>
+    internal void SimStroke(Tool tool, Point[] path)
     {
         SetTool(tool);
-        OnMouseDown(new MouseEventArgs(MouseButtons.Left, 1, from.X, from.Y, 0));
-        var mid = new Point((from.X + to.X) / 2, (from.Y + to.Y) / 2);
-        OnMouseMove(new MouseEventArgs(MouseButtons.Left, 0, mid.X, mid.Y, 0));
-        OnMouseMove(new MouseEventArgs(MouseButtons.Left, 0, to.X, to.Y, 0));
-        OnMouseUp(new MouseEventArgs(MouseButtons.Left, 1, to.X, to.Y, 0));
+        OnMouseDown(new MouseEventArgs(MouseButtons.Left, 1, path[0].X, path[0].Y, 0));
+        foreach (var p in path.Skip(1))
+            OnMouseMove(new MouseEventArgs(MouseButtons.Left, 0, p.X, p.Y, 0));
+        OnMouseUp(new MouseEventArgs(MouseButtons.Left, 1, path[^1].X, path[^1].Y, 0));
     }
 
     // ───────────────────────────── output ─────────────────────────────
@@ -553,7 +853,14 @@ internal sealed class CaptureForm : Form
         switch (keyData)
         {
             case Keys.Escape:
-                if (_drag != DragMode.None) { _drag = DragMode.None; _preview = Rectangle.Empty; Invalidate(); }
+                if (_drag != DragMode.None)
+                {
+                    _drag = DragMode.None;
+                    _preview = null;
+                    Capture = false;
+                    PlaceToolbar();
+                    InvalidateAll();
+                }
                 else Close();
                 return true;
             case Keys.Control | Keys.Z: Undo(); return true;
@@ -565,15 +872,20 @@ internal sealed class CaptureForm : Form
             case Keys.Control | Keys.A:
                 _sel = ClientRectangle;
                 PlaceToolbar();
-                Invalidate();
+                InvalidateAll();
                 return true;
             case Keys.A: SetTool(Tool.Area); return true;
             case Keys.R: SetTool(Tool.Redact); return true;
             case Keys.B: SetTool(Tool.Blur); return true;
             case Keys.P: SetTool(Tool.Pixelate); return true;
+            case Keys.X: SetTool(Tool.Arrow); return true;
+            case Keys.U: SetTool(Tool.Underline); return true;
+            case Keys.D: SetTool(Tool.Pen); return true;
+            case Keys.C: NextColor(); return true;
+            case Keys.Z: ToggleZoom(); return true;
             case Keys.Delete:
             case Keys.Back:
-                if (_marks.Count > 0) { PushHistory(); _marks.RemoveAt(_marks.Count - 1); Invalidate(); }
+                if (_marks.Count > 0) { PushHistory(); _marks.RemoveAt(_marks.Count - 1); InvalidateAll(); }
                 return true;
         }
         return base.ProcessCmdKey(ref msg, keyData);
@@ -587,6 +899,7 @@ internal sealed class CaptureForm : Form
             _dim.Dispose();
             if (_blurred.IsValueCreated) _blurred.Value.Dispose();
             if (_pixelated.IsValueCreated) _pixelated.Value.Dispose();
+            _colorBtn.Image?.Dispose();
             _labelFont.Dispose();
             _hintFont.Dispose();
         }

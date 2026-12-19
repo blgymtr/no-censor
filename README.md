@@ -1,10 +1,10 @@
 # no-censor
 
-A small Windows screenshot tool in the spirit of quick "select an area and share" tools, built for one job: **hiding things before you share a screenshot.** Pick an area, then cover as many parts of it as you like with a **black redaction bar**, a **blur** or **pixelation**, and copy or save the result.
+A small Windows screenshot tool in the spirit of quick "select an area and share" tools, built for one job: **hiding things before you share a screenshot.** Pick an area, then cover as many parts of it as you like with a **black redaction bar**, a **blur** or **pixelation**, point things out with an **arrow**, an **underline** or the **pen**, and copy or save the result. A **magnifier** next to the cursor helps you place everything to the pixel.
 
 [Türkçe aşağıda](#türkçe)
 
-![Overlay with two black bars, a blurred block and a pixelated avatar](docs/overlay.png)
+![Overlay with black bars, blur, pixelation, an arrow, an underline, a pen circle and the magnifier](docs/overlay.png)
 
 Result copied to the clipboard:
 
@@ -18,7 +18,13 @@ Result copied to the clipboard:
   - **Redact** – solid black bar (the safe choice: nothing can be recovered)
   - **Blur** – heavy blur
   - **Pixelate** – mosaic blocks
-- Right-click a covered part to remove it; undo / redo.
+- Annotations, as many as you like:
+  - **Arrow**
+  - **Underline** – always a straight horizontal line
+  - **Pen** – freehand
+  - six colours (C) and any thickness (mouse wheel)
+- **Zoom**: a magnifier next to the cursor with pixel coordinates and colour; Ctrl+wheel changes the zoom level, Z turns it off.
+- Right-click a cover or a line to remove it; undo / redo.
 - **Copy** to the clipboard (Enter / Ctrl+C) or **Save** as PNG / JPG (Ctrl+S).
 - Lives in the tray, optional "Start with Windows". No network, no settings files, no telemetry.
 
@@ -29,9 +35,14 @@ Result copied to the clipboard:
 | PrintScreen / Ctrl+Shift+X | Start a capture |
 | Drag | Pick the area (then draw covers inside it) |
 | A / R / B / P | Area · Redact · Blur · Pixelate tool |
-| Right-click on a cover | Remove it |
+| X / U / D | Arrow · Underline · Pen |
+| C | Next colour |
+| Mouse wheel | Line thickness |
+| Z | Magnifier on / off |
+| Ctrl + mouse wheel | Magnifier zoom level |
+| Right-click on a cover or line | Remove it |
 | Ctrl+Z / Ctrl+Y | Undo / redo |
-| Delete | Remove the last cover |
+| Delete | Remove the last edit |
 | Ctrl+A | Select the whole screen |
 | Enter / Ctrl+C | Copy and close |
 | Ctrl+S | Save as PNG / JPG |
@@ -69,7 +80,7 @@ MIT
 
 ## Türkçe
 
-Paylaşmadan önce ekran görüntüsünde bir şeyleri gizlemek için yapılmış küçük bir Windows ekran alıntısı aracı. Bir alan seç, içinde istediğin kadar yeri **siyah bantla**, **bulanıklaştırarak** ya da **pikselleştirerek** kapat, sonucu kopyala ya da kaydet.
+Paylaşmadan önce ekran görüntüsünde bir şeyleri gizlemek için yapılmış küçük bir Windows ekran alıntısı aracı. Bir alan seç, içinde istediğin kadar yeri **siyah bantla**, **bulanıklaştırarak** ya da **pikselleştirerek** kapat; **ok**, **alt çizgi** ya da **kalemle** işaretle; sonucu kopyala ya da kaydet. İmlecin yanındaki **büyüteç** her şeyi piksel piksel yerleştirmeye yardım eder.
 
 ### Özellikler
 
@@ -79,7 +90,13 @@ Paylaşmadan önce ekran görüntüsünde bir şeyleri gizlemek için yapılmı�
   - **Redact** – düz siyah bant (en güvenlisi: altındaki geri getirilemez)
   - **Blur** – güçlü bulanıklık
   - **Pixelate** – mozaik bloklar
-- Kapatılmış bir yere sağ tıklayınca silinir; geri al / yinele var.
+- İstediğin kadar işaret:
+  - **Arrow** – ok
+  - **Underline** – her zaman düz yatay alt çizgi
+  - **Pen** – serbest kalem
+  - altı renk (C) ve istediğin kalınlık (fare tekerleği)
+- **Zoom**: imlecin yanında piksel koordinatı ve rengi gösteren büyüteç; Ctrl+tekerlek yakınlığı değiştirir, Z kapatır.
+- Kapatmaya ya da çizgiye sağ tıklayınca silinir; geri al / yinele var.
 - **Copy** ile panoya (Enter / Ctrl+C) ya da **Save** ile PNG / JPG olarak kaydet (Ctrl+S).
 - Sistem tepsisinde durur, isteğe bağlı "Windows ile başlat". İnternete bağlanmaz, ayar dosyası ve telemetri yok.
 
@@ -90,9 +107,14 @@ Paylaşmadan önce ekran görüntüsünde bir şeyleri gizlemek için yapılmı�
 | PrintScreen / Ctrl+Shift+X | Alıntı başlat |
 | Sürükle | Alanı seç (sonra içinde kapatma çiz) |
 | A / R / B / P | Alan · Siyah bant · Bulanık · Piksel aracı |
-| Kapatmaya sağ tık | Sil |
+| X / U / D | Ok · Alt çizgi · Kalem |
+| C | Sonraki renk |
+| Fare tekerleği | Çizgi kalınlığı |
+| Z | Büyüteç aç / kapat |
+| Ctrl + fare tekerleği | Büyüteç yakınlığı |
+| Kapatmaya ya da çizgiye sağ tık | Sil |
 | Ctrl+Z / Ctrl+Y | Geri al / yinele |
-| Delete | Son kapatmayı sil |
+| Delete | Son işlemi sil |
 | Ctrl+A | Tüm ekranı seç |
 | Enter / Ctrl+C | Kopyala ve kapat |
 | Ctrl+S | PNG / JPG kaydet |
